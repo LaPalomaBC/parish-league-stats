@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { BarChart3, Award, Target, Shield, Users, User, TrendingUp, Crosshair, Hand, Zap, Sparkles, Hash, AlertTriangle, Trophy } from 'lucide-react';
@@ -39,6 +39,12 @@ export default function EstadisticasClient() {
   );
 
   const filterQuery = useMemo(() => filtersToQueryString(filters), [filters]);
+
+  // Keep tab + filters in the URL so refresh / back navigation preserves them
+  useEffect(() => {
+    const url = `${window.location.pathname}?tab=${activeTab}${filterQuery ? `&${filterQuery}` : ''}`;
+    window.history.replaceState(window.history.state, '', url);
+  }, [activeTab, filterQuery]);
 
   // =============================================
   // TEAM STATS — computed from matches + standings
