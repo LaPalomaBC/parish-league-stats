@@ -2,32 +2,49 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
-import { BarChart3, Award, Target, Shield, Users, User, TrendingUp, Crosshair, Hand, Zap, Sparkles, Hash, AlertTriangle } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { BarChart3, Award, Target, Shield, Users, User, TrendingUp, Crosshair, Hand, Zap, Sparkles, Hash, AlertTriangle, Trophy } from 'lucide-react';
 import AdvancedStatsTab from './AdvancedStatsTab';
 import TeamAdvancedStatsTab from './TeamAdvancedStatsTab';
+import MaximosTab from './MaximosTab';
 
 import { useLeagueData } from '@/lib/DataContext';
 import TeamLogo from '@/components/TeamLogo';
-import type { Team, PlayerStats } from '@/lib/types';
+import StatsFilterBar, {
+  filterMatchIds,
+  filtersToQueryString,
+  parseFiltersFromSearch,
+  type StatsFilters,
+} from '@/components/StatsFilterBar';
+import type { Team } from '@/lib/types';
 
-type TabType = 'equipos' | 'jugadores' | 'totales' | 'avanzadas' | 'equiposAvz';
+type TabType = 'equipos' | 'jugadores' | 'totales' | 'maximos' | 'avanzadas' | 'equiposAvz';
 
-const VALID_TABS: TabType[] = ['equipos', 'jugadores', 'totales', 'avanzadas', 'equiposAvz'];
+const VALID_TABS: TabType[] = ['equipos', 'jugadores', 'totales', 'maximos', 'avanzadas', 'equiposAvz'];
 
 export default function EstadisticasClient() {
-  const { teams, players, matches, playerStats, standings } = useLeagueData();
+  const { teams, players, matches, playerStats } = useLeagueData();
   const searchParams = useSearchParams();
   const initialTab = searchParams.get('tab') as TabType | null;
   const [activeTab, setActiveTab] = useState<TabType>(
     initialTab && VALID_TABS.includes(initialTab) ? initialTab : 'equipos'
   );
+  const [filters, setFilters] = useState<StatsFilters>(() =>
+    parseFiltersFromSearch(searchParams.toString())
+  );
+
+  const validMatchIds = useMemo(
+    () => filterMatchIds(matches, { ...filters, teamIds: [] }),
+    [matches, filters]
+  );
+
+  const filterQuery = useMemo(() => filtersToQueryString(filters), [filters]);
 
   // =============================================
   // TEAM STATS — computed from matches + standings
   // =============================================
   const teamDashboard = useMemo(() => {
-    const playedMatches = matches.filter(m => m.isPlayed && m.homeScore !== null);
+    const playedMatches = matches.filter(m => validMatchIds.has(m.id));
 
     // Per-team aggregated stats from playerStats
     const teamAgg = new Map<string, {
@@ -101,7 +118,7 @@ export default function EstadisticasClient() {
           const agg = teamAgg.get(t.id)!;
           return { team: t, value: agg.games > 0 ? fn(agg) : 0, games: agg.games };
         })
-        .filter(x => x.games > 0)
+        .filter(x => x.games > 0 && (filters.teamIds.length === 0 || filters.teamIds.includes(x.team.id)))
         .sort((a, b) => desc ? b.value - a.value : a.value - b.value);
     }
 
@@ -130,7 +147,7 @@ export default function EstadisticasClient() {
       total3Made: rankTeams(a => a.total3Made),
       totalFTMade: rankTeams(a => a.totalFTMade),
     };
-  }, [teams, matches, playerStats]);
+  }, [teams, matches, playerStats, validMatchIds, filters.teamIds]);
 
   // =============================================
   // PLAYER STATS — computed from playerStats
@@ -146,6 +163,9 @@ export default function EstadisticasClient() {
     }>();
 
     playerStats.forEach(ps => {
+      if (!validMatchIds.has(ps.matchId)) return;
+      if (filters.teamIds.length > 0 && !filters.teamIds.includes(ps.teamId)) return;
+
       const player = players.find(p => p.id === ps.playerId);
       if (!player) return;
       if (!playerMap.has(ps.playerId)) {
@@ -212,12 +232,13 @@ export default function EstadisticasClient() {
       totalTpMade: rankPlayers(p => p.tpMade),
       totalFtMade: rankPlayers(p => p.ftMade),
     };
-  }, [players, playerStats]);
+  }, [players, playerStats, validMatchIds, filters.teamIds]);
 
   const tabs = [
     { id: 'equipos' as const, label: 'Equipos', icon: <Users size={16} /> },
     { id: 'jugadores' as const, label: 'Jugadores', icon: <User size={16} /> },
     { id: 'totales' as const, label: 'Totales', icon: <Hash size={16} /> },
+    { id: 'maximos' as const, label: 'Máximos', icon: <Trophy size={16} /> },
     { id: 'avanzadas' as const, label: 'Avanzadas', icon: <Sparkles size={16} /> },
     { id: 'equiposAvz' as const, label: 'Equipos Avz.', icon: <TrendingUp size={16} /> },
   ];
@@ -274,6 +295,17 @@ export default function EstadisticasClient() {
         </div>
       </div>
 
+      {/* General Filters Bar */}
+      <div className="animate-fade-in-up" style={{ position: 'relative', zIndex: 50 }}>
+        <StatsFilterBar
+          teams={teams}
+          matches={matches}
+          filters={filters}
+          onChange={setFilters}
+          mode="all"
+        />
+      </div>
+
       {/* =============================================
           EQUIPOS TAB
           ============================================= */}
@@ -319,17 +351,17 @@ export default function EstadisticasClient() {
             gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
             gap: 'var(--space-4)',
           }}>
-            <TeamLeaderCard statKey="offense" title="Puntos por partido" icon={<Target size={18} />} items={teamDashboard.offense} suffix="" />
-            <TeamLeaderCard statKey="defense" title="Puntos encajados" icon={<Shield size={18} />} items={teamDashboard.defense} suffix="" lowIsBetter />
-            <TeamLeaderCard statKey="rebounds" title="Rebotes por partido" icon={<Hand size={18} />} items={teamDashboard.rebounds} suffix="" />
-            <TeamLeaderCard statKey="assists" title="Asistencias por partido" icon={<Award size={18} />} items={teamDashboard.assists} suffix="" />
-            <TeamLeaderCard statKey="fgPct" title="% Tiros de campo" icon={<Crosshair size={18} />} items={teamDashboard.fgPct} suffix="%" />
-            <TeamLeaderCard statKey="twoPct" title="% Tiros de 2" icon={<Crosshair size={18} />} items={teamDashboard.twoPct} suffix="%" />
-            <TeamLeaderCard statKey="threePct" title="% Triples" icon={<Crosshair size={18} />} items={teamDashboard.threePct} suffix="%" />
-            <TeamLeaderCard statKey="ftPct" title="% Tiros libres" icon={<Crosshair size={18} />} items={teamDashboard.ftPct} suffix="%" />
-            <TeamLeaderCard statKey="blocks" title="Tapones por partido" icon={<Shield size={18} />} items={teamDashboard.blocks} suffix="" />
-            <TeamLeaderCard statKey="turnovers" title="Pérdidas por partido" icon={<Zap size={18} />} items={teamDashboard.turnovers} suffix="" lowIsBetter />
-            <TeamLeaderCard statKey="pointDiff" title="Diferencia de puntos" icon={<TrendingUp size={18} />} items={teamDashboard.pointDiff} suffix="" showSign />
+            <TeamLeaderCard statKey="offense" title="Puntos por partido" icon={<Target size={18} />} items={teamDashboard.offense} suffix="" filterQuery={filterQuery} />
+            <TeamLeaderCard statKey="defense" title="Puntos encajados" icon={<Shield size={18} />} items={teamDashboard.defense} suffix="" lowIsBetter filterQuery={filterQuery} />
+            <TeamLeaderCard statKey="rebounds" title="Rebotes por partido" icon={<Hand size={18} />} items={teamDashboard.rebounds} suffix="" filterQuery={filterQuery} />
+            <TeamLeaderCard statKey="assists" title="Asistencias por partido" icon={<Award size={18} />} items={teamDashboard.assists} suffix="" filterQuery={filterQuery} />
+            <TeamLeaderCard statKey="fgPct" title="% Tiros de campo" icon={<Crosshair size={18} />} items={teamDashboard.fgPct} suffix="%" filterQuery={filterQuery} />
+            <TeamLeaderCard statKey="twoPct" title="% Tiros de 2" icon={<Crosshair size={18} />} items={teamDashboard.twoPct} suffix="%" filterQuery={filterQuery} />
+            <TeamLeaderCard statKey="threePct" title="% Triples" icon={<Crosshair size={18} />} items={teamDashboard.threePct} suffix="%" filterQuery={filterQuery} />
+            <TeamLeaderCard statKey="ftPct" title="% Tiros libres" icon={<Crosshair size={18} />} items={teamDashboard.ftPct} suffix="%" filterQuery={filterQuery} />
+            <TeamLeaderCard statKey="blocks" title="Tapones por partido" icon={<Shield size={18} />} items={teamDashboard.blocks} suffix="" filterQuery={filterQuery} />
+            <TeamLeaderCard statKey="turnovers" title="Pérdidas por partido" icon={<Zap size={18} />} items={teamDashboard.turnovers} suffix="" lowIsBetter filterQuery={filterQuery} />
+            <TeamLeaderCard statKey="pointDiff" title="Diferencia de puntos" icon={<TrendingUp size={18} />} items={teamDashboard.pointDiff} suffix="" showSign filterQuery={filterQuery} />
           </div>
         </div>
       )}
@@ -378,18 +410,18 @@ export default function EstadisticasClient() {
             gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
             gap: 'var(--space-4)',
           }}>
-            <PlayerLeaderCard statKey="scorers" title="Anotadores" icon={<Target size={18} />} items={playerDashboard.scorers} teams={teams} suffix="" />
-            <PlayerLeaderCard statKey="rebounders" title="Reboteadores" icon={<Hand size={18} />} items={playerDashboard.rebounders} teams={teams} suffix="" />
-            <PlayerLeaderCard statKey="assisters" title="Asistentes" icon={<Award size={18} />} items={playerDashboard.assisters} teams={teams} suffix="" />
-            <PlayerLeaderCard statKey="stealers" title="Recuperaciones" icon={<Shield size={18} />} items={playerDashboard.stealers} teams={teams} suffix="" />
-            <PlayerLeaderCard statKey="blockers" title="Taponadores" icon={<Shield size={18} />} items={playerDashboard.blockers} teams={teams} suffix="" />
-            <PlayerLeaderCard statKey="turnovers" title="Pérdidas de balón" icon={<AlertTriangle size={18} />} items={playerDashboard.turnovers} teams={teams} suffix="" />
-            <PlayerLeaderCard statKey="efficient" title="Eficiencia" icon={<Zap size={18} />} items={playerDashboard.efficient} teams={teams} suffix="" />
-            <PlayerLeaderCard statKey="fgPct" title="% Tiros de campo" icon={<Crosshair size={18} />} items={playerDashboard.fgPct} teams={teams} suffix="%" />
-            <PlayerLeaderCard statKey="twoPct" title="% Tiros de 2" icon={<Crosshair size={18} />} items={playerDashboard.twoPct} teams={teams} suffix="%" />
-            <PlayerLeaderCard statKey="threePct" title="% Triples" icon={<Crosshair size={18} />} items={playerDashboard.threePct} teams={teams} suffix="%" />
-            <PlayerLeaderCard statKey="ftPct" title="% Tiros libres" icon={<Crosshair size={18} />} items={playerDashboard.ftPct} teams={teams} suffix="%" />
-            <PlayerLeaderCard statKey="minutes" title="Minutos por partido" icon={<BarChart3 size={18} />} items={playerDashboard.minutes} teams={teams} suffix="" />
+            <PlayerLeaderCard statKey="scorers" title="Anotadores" icon={<Target size={18} />} items={playerDashboard.scorers} teams={teams} suffix="" filterQuery={filterQuery} />
+            <PlayerLeaderCard statKey="rebounders" title="Reboteadores" icon={<Hand size={18} />} items={playerDashboard.rebounders} teams={teams} suffix="" filterQuery={filterQuery} />
+            <PlayerLeaderCard statKey="assisters" title="Asistentes" icon={<Award size={18} />} items={playerDashboard.assisters} teams={teams} suffix="" filterQuery={filterQuery} />
+            <PlayerLeaderCard statKey="stealers" title="Recuperaciones" icon={<Shield size={18} />} items={playerDashboard.stealers} teams={teams} suffix="" filterQuery={filterQuery} />
+            <PlayerLeaderCard statKey="blockers" title="Taponadores" icon={<Shield size={18} />} items={playerDashboard.blockers} teams={teams} suffix="" filterQuery={filterQuery} />
+            <PlayerLeaderCard statKey="turnovers" title="Pérdidas de balón" icon={<AlertTriangle size={18} />} items={playerDashboard.turnovers} teams={teams} suffix="" filterQuery={filterQuery} />
+            <PlayerLeaderCard statKey="efficient" title="Eficiencia" icon={<Zap size={18} />} items={playerDashboard.efficient} teams={teams} suffix="" filterQuery={filterQuery} />
+            <PlayerLeaderCard statKey="fgPct" title="% Tiros de campo" icon={<Crosshair size={18} />} items={playerDashboard.fgPct} teams={teams} suffix="%" filterQuery={filterQuery} />
+            <PlayerLeaderCard statKey="twoPct" title="% Tiros de 2" icon={<Crosshair size={18} />} items={playerDashboard.twoPct} teams={teams} suffix="%" filterQuery={filterQuery} />
+            <PlayerLeaderCard statKey="threePct" title="% Triples" icon={<Crosshair size={18} />} items={playerDashboard.threePct} teams={teams} suffix="%" filterQuery={filterQuery} />
+            <PlayerLeaderCard statKey="ftPct" title="% Tiros libres" icon={<Crosshair size={18} />} items={playerDashboard.ftPct} teams={teams} suffix="%" filterQuery={filterQuery} />
+            <PlayerLeaderCard statKey="minutes" title="Minutos por partido" icon={<BarChart3 size={18} />} items={playerDashboard.minutes} teams={teams} suffix="" filterQuery={filterQuery} />
           </div>
         </div>
       )}
@@ -479,14 +511,19 @@ export default function EstadisticasClient() {
       )}
 
       {/* =============================================
+          MÁXIMOS TAB (SINGLE-GAME RECORDS)
+          ============================================= */}
+      {activeTab === 'maximos' && <MaximosTab filters={filters} />}
+
+      {/* =============================================
           AVANZADAS TAB
           ============================================= */}
-      {activeTab === 'avanzadas' && <AdvancedStatsTab />}
+      {activeTab === 'avanzadas' && <AdvancedStatsTab filters={filters} />}
 
       {/* =============================================
           EQUIPOS AVANZADAS TAB
           ============================================= */}
-      {activeTab === 'equiposAvz' && <TeamAdvancedStatsTab />}
+      {activeTab === 'equiposAvz' && <TeamAdvancedStatsTab filters={filters} />}
 
 
     </div>
@@ -573,7 +610,7 @@ function PlayerHighlightCard({ label, player, teams, suffix, icon, color }: {
 // LEADER CARDS (ranking lists)
 // ============================================
 
-function TeamLeaderCard({ statKey, title, icon, items, suffix, lowIsBetter = false, showSign = false }: {
+function TeamLeaderCard({ statKey, title, icon, items, suffix, lowIsBetter = false, showSign = false, filterQuery = '' }: {
   statKey: string;
   title: string;
   icon: React.ReactNode;
@@ -581,9 +618,12 @@ function TeamLeaderCard({ statKey, title, icon, items, suffix, lowIsBetter = fal
   suffix: string;
   lowIsBetter?: boolean;
   showSign?: boolean;
+  filterQuery?: string;
 }) {
+  const detailHref = `/estadisticas/equipos/${statKey}${filterQuery ? `?${filterQuery}` : ''}`;
+  const visible = items.slice(0, 5);
   return (
-    <Link href={`/estadisticas/equipos/${statKey}`} style={{ textDecoration: 'none', color: 'inherit' }}>
+    <Link href={detailHref} style={{ textDecoration: 'none', color: 'inherit' }}>
     <div className="card" style={{ padding: 'var(--space-5)', cursor: 'pointer', transition: 'transform var(--transition-fast), box-shadow var(--transition-fast)' }}
       onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = 'var(--shadow-lg)'; }}
       onMouseLeave={e => { e.currentTarget.style.transform = ''; e.currentTarget.style.boxShadow = ''; }}
@@ -596,10 +636,15 @@ function TeamLeaderCard({ statKey, title, icon, items, suffix, lowIsBetter = fal
         <span style={{ color: 'var(--color-primary)' }}>{icon}</span>
         {title}
       </h3>
+      {visible.length === 0 ? (
+        <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-tertiary)', textAlign: 'center', padding: 'var(--space-4)' }}>
+          Sin datos para los filtros seleccionados
+        </p>
+      ) : (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-        {items.slice(0, 5).map((item, i) => {
+        {visible.map((item, i) => {
           const isFirst = i === 0;
-          const maxVal = Math.max(...items.slice(0, 5).map(x => Math.abs(x.value)));
+          const maxVal = Math.max(...visible.map(x => Math.abs(x.value)));
           const barWidth = maxVal > 0 ? (Math.abs(item.value) / maxVal) * 100 : 0;
           return (
             <div key={item.team.id} style={{
@@ -641,6 +686,7 @@ function TeamLeaderCard({ statKey, title, icon, items, suffix, lowIsBetter = fal
           );
         })}
       </div>
+      )}
       <div style={{ marginTop: 'var(--space-3)', textAlign: 'center', fontSize: 'var(--text-xs)', color: 'var(--color-primary)', fontWeight: 600 }}>
         Ver tabla completa →
       </div>
@@ -649,17 +695,28 @@ function TeamLeaderCard({ statKey, title, icon, items, suffix, lowIsBetter = fal
   );
 }
 
-function PlayerLeaderCard({ statKey, title, icon, items, teams, suffix }: {
+function PlayerLeaderCard({ statKey, title, icon, items, teams, suffix, filterQuery = '' }: {
   statKey: string;
   title: string;
   icon: React.ReactNode;
   items: { playerId: string; name: string; teamId: string; value: number }[];
   teams: Team[];
   suffix: string;
+  filterQuery?: string;
 }) {
+  const router = useRouter();
+  const detailHref = `/estadisticas/jugadores/${statKey}${filterQuery ? `?${filterQuery}` : ''}`;
+  const top10 = items.slice(0, 10);
+  const maxVal = Math.max(...top10.map(x => x.value), 0);
+
   return (
-    <Link href={`/estadisticas/jugadores/${statKey}`} style={{ textDecoration: 'none', color: 'inherit' }}>
-    <div className="card" style={{ padding: 'var(--space-5)', cursor: 'pointer', transition: 'transform var(--transition-fast), box-shadow var(--transition-fast)' }}
+    <div
+      className="card"
+      role="link"
+      tabIndex={0}
+      onClick={() => router.push(detailHref)}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); router.push(detailHref); } }}
+      style={{ padding: 'var(--space-5)', cursor: 'pointer', transition: 'transform var(--transition-fast), box-shadow var(--transition-fast)' }}
       onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = 'var(--shadow-lg)'; }}
       onMouseLeave={e => { e.currentTarget.style.transform = ''; e.currentTarget.style.boxShadow = ''; }}
     >
@@ -670,12 +727,23 @@ function PlayerLeaderCard({ statKey, title, icon, items, teams, suffix }: {
       }}>
         <span style={{ color: 'var(--color-primary)' }}>{icon}</span>
         {title}
+        <span style={{
+          marginLeft: 'auto', fontSize: '10px', fontWeight: 600,
+          background: 'var(--color-primary-bg)', color: 'var(--color-primary)',
+          padding: '2px 8px', borderRadius: 'var(--radius-full)',
+        }}>
+          TOP 10
+        </span>
       </h3>
+      {top10.length === 0 ? (
+        <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-tertiary)', textAlign: 'center', padding: 'var(--space-4)' }}>
+          Sin datos para los filtros seleccionados
+        </p>
+      ) : (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-        {items.slice(0, 5).map((item, i) => {
+        {top10.map((item, i) => {
           const team = teams.find(t => t.id === item.teamId);
           const isFirst = i === 0;
-          const maxVal = Math.max(...items.slice(0, 5).map(x => x.value));
           const barWidth = maxVal > 0 ? (item.value / maxVal) * 100 : 0;
           return (
             <div key={item.playerId} style={{
@@ -692,8 +760,11 @@ function PlayerLeaderCard({ statKey, title, icon, items, teams, suffix }: {
               </span>
               {team && <TeamLogo team={team} size="sm" />}
               <div style={{ flex: 1 }}>
-                <Link href={`/jugadores/${item.playerId}`}
-                  style={{ fontWeight: 600, fontSize: 'var(--text-sm)', color: 'inherit', textDecoration: 'none' }}>
+                <Link
+                  href={`/jugadores/${item.playerId}`}
+                  onClick={e => e.stopPropagation()}
+                  style={{ fontWeight: 600, fontSize: 'var(--text-sm)', color: 'inherit', textDecoration: 'none' }}
+                >
                   {item.name}
                 </Link>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-tertiary)' }}>
@@ -723,11 +794,13 @@ function PlayerLeaderCard({ statKey, title, icon, items, teams, suffix }: {
           );
         })}
       </div>
+      )}
       <div style={{ marginTop: 'var(--space-3)', textAlign: 'center', fontSize: 'var(--text-xs)', color: 'var(--color-primary)', fontWeight: 600 }}>
-        Ver tabla completa →
+        <Link href={detailHref} onClick={e => e.stopPropagation()} style={{ color: 'inherit', textDecoration: 'none' }}>
+          Ver tabla completa →
+        </Link>
       </div>
     </div>
-    </Link>
   );
 }
 
@@ -759,7 +832,11 @@ function TotalTeamCard({ title, icon, items, lowIsBetter = false }: {
         </span>
       </h3>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-        {items.slice(0, 5).map((item, i) => {
+        {items.length === 0 ? (
+          <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-tertiary)', textAlign: 'center', padding: 'var(--space-4)' }}>
+            Sin datos para los filtros seleccionados
+          </p>
+        ) : items.slice(0, 5).map((item, i) => {
           const isFirst = i === 0;
           const maxVal = Math.max(...items.slice(0, 5).map(x => Math.abs(x.value)));
           const barWidth = maxVal > 0 ? (Math.abs(item.value) / maxVal) * 100 : 0;
@@ -831,10 +908,14 @@ function TotalPlayerCard({ title, icon, items, teams, lowIsBetter = false }: {
         </span>
       </h3>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-        {items.slice(0, 5).map((item, i) => {
+        {items.length === 0 ? (
+          <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-tertiary)', textAlign: 'center', padding: 'var(--space-4)' }}>
+            Sin datos para los filtros seleccionados
+          </p>
+        ) : items.slice(0, 10).map((item, i) => {
           const team = teams.find(t => t.id === item.teamId);
           const isFirst = i === 0;
-          const maxVal = Math.max(...items.slice(0, 5).map(x => x.value));
+          const maxVal = Math.max(...items.slice(0, 10).map(x => x.value));
           const barWidth = maxVal > 0 ? (item.value / maxVal) * 100 : 0;
           return (
             <div key={item.playerId} style={{

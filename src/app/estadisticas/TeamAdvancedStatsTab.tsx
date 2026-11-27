@@ -8,6 +8,7 @@ import {
 import { safeToPng } from '@/lib/captureImage';
 import { useLeagueData } from '@/lib/DataContext';
 import TeamLogo from '@/components/TeamLogo';
+import { filterMatchIds, type StatsFilters } from '@/components/StatsFilterBar';
 import type { Team } from '@/lib/types';
 import {
   estimatePossessions, calcPace, calcORtg, calcDRtg,
@@ -66,16 +67,20 @@ const DEFENSE_STATS: TeamAdvStat[] = [
 // MAIN COMPONENT
 // ============================================
 
-export default function TeamAdvancedStatsTab() {
+export default function TeamAdvancedStatsTab({ filters }: { filters: StatsFilters }) {
   const { teams, matches, playerStats } = useLeagueData();
 
-  const playedMatchIds = useMemo(() => {
-    return new Set(matches.filter(m => m.isPlayed && m.homeScore !== null).map(m => m.id));
-  }, [matches]);
+  const validMatchIds = useMemo(() => {
+    return filterMatchIds(matches, { ...filters, teamIds: [] });
+  }, [matches, filters]);
 
   const aggs = useMemo(() => {
-    return aggregateTeamAdvanced(playerStats, matches, playedMatchIds, teams);
-  }, [playerStats, matches, playedMatchIds, teams]);
+    const all = aggregateTeamAdvanced(playerStats, matches, validMatchIds, teams);
+    if (filters.teamIds.length > 0) {
+      return all.filter(t => filters.teamIds.includes(t.teamId));
+    }
+    return all;
+  }, [playerStats, matches, validMatchIds, teams, filters.teamIds]);
 
   const ranked = useMemo(() => {
     function rank(fn: (t: typeof aggs[0]) => number, desc: boolean) {

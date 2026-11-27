@@ -16,8 +16,8 @@ interface StatsFilterBarProps {
   matches: Match[];
   filters: StatsFilters;
   onChange: (filters: StatsFilters) => void;
-  /** 'equipos' hides team filter; 'jugadores' shows it */
-  mode: 'equipos' | 'jugadores';
+  /** 'equipos' hides team filter; 'jugadores' and 'all' show it */
+  mode: 'equipos' | 'jugadores' | 'all';
 }
 
 const MATCH_TYPE_LABELS: Record<string, { label: string; color: string; bg: string }> = {
@@ -32,6 +32,34 @@ export function emptyFilters(): StatsFilters {
 
 export function hasActiveFilters(f: StatsFilters): boolean {
   return f.teamIds.length > 0 || f.matchTypes.length > 0 || f.matchdays.length > 0;
+}
+
+/** Serializes non-empty filters to a URL query string (without leading '?') */
+export function filtersToQueryString(f: StatsFilters): string {
+  const params = new URLSearchParams();
+  if (f.teamIds.length > 0) params.set('teams', f.teamIds.join(','));
+  if (f.matchTypes.length > 0) params.set('types', f.matchTypes.join(','));
+  if (f.matchdays.length > 0) params.set('days', f.matchdays.join(','));
+  return params.toString();
+}
+
+/** Parses StatsFilters from a URL query string (or searchParams) */
+export function parseFiltersFromSearch(search: string): StatsFilters {
+  const params = new URLSearchParams(search);
+  const teamsParam = params.get('teams');
+  const typesParam = params.get('types');
+  const daysParam = params.get('days');
+
+  const validTypes = new Set(['regular', 'copa', 'playoff']);
+  return {
+    teamIds: teamsParam ? teamsParam.split(',').filter(Boolean) : [],
+    matchTypes: typesParam
+      ? (typesParam.split(',').filter(t => validTypes.has(t)) as StatsFilters['matchTypes'])
+      : [],
+    matchdays: daysParam
+      ? daysParam.split(',').map(Number).filter(n => Number.isFinite(n) && n > 0)
+      : [],
+  };
 }
 
 /** Returns match IDs that pass the filters */
@@ -137,13 +165,46 @@ export default function StatsFilterBar({ teams, matches, filters, onChange, mode
         />
       )}
 
-      {/* Team selector (only for jugadores mode) */}
-      {mode === 'jugadores' && (
+      {/* Team selector (for jugadores & all modes) */}
+      {mode !== 'equipos' && (
         <TeamMultiSelect
           teams={teams}
           selected={filters.teamIds}
           onChange={teamIds => onChange({ ...filters, teamIds })}
         />
+      )}
+
+      {/* Selected team quick pills */}
+      {mode !== 'equipos' && filters.teamIds.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-1)', alignItems: 'center' }}>
+          {filters.teamIds.map(teamId => {
+            const team = teams.find(t => t.id === teamId);
+            if (!team) return null;
+            return (
+              <button
+                key={team.id}
+                onClick={() => onChange({
+                  ...filters,
+                  teamIds: filters.teamIds.filter(id => id !== team.id),
+                })}
+                title={`Quitar filtro de ${team.name}`}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 5,
+                  padding: '3px 8px 3px 6px', borderRadius: 'var(--radius-full)',
+                  border: `1px solid ${team.primaryColor}40`,
+                  background: `${team.primaryColor}12`,
+                  color: 'var(--color-text-primary)',
+                  fontSize: '11px', fontWeight: 600, cursor: 'pointer',
+                  fontFamily: 'var(--font-body)',
+                }}
+              >
+                <TeamLogo team={team} size="xs" />
+                {team.shortName}
+                <X size={11} style={{ color: 'var(--color-text-tertiary)' }} />
+              </button>
+            );
+          })}
+        </div>
       )}
 
       {/* Clear all */}

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Crosshair, Clock, Brain, Zap, TrendingUp, Shield, Target, Activity, Hand, AlertTriangle } from 'lucide-react';
 import { useLeagueData } from '@/lib/DataContext';
 import TeamLogo from '@/components/TeamLogo';
+import { filterMatchIds, filtersToQueryString, type StatsFilters } from '@/components/StatsFilterBar';
 import type { Team } from '@/lib/types';
 import {
   calcTS, calcEFG, per48, calcUSG, calcAstTo, calcStlTo, calcTovPct, calcGameScore,
@@ -67,19 +68,24 @@ const DEFENSE_STATS: AdvStat[] = [
 // MAIN COMPONENT
 // ============================================
 
-export default function AdvancedStatsTab() {
+export default function AdvancedStatsTab({ filters }: { filters: StatsFilters }) {
   const { teams, players, matches, playerStats } = useLeagueData();
 
-  const playedMatchIds = useMemo(() => {
-    return new Set(matches.filter(m => m.isPlayed && m.homeScore !== null).map(m => m.id));
-  }, [matches]);
+  const validMatchIds = useMemo(() => {
+    return filterMatchIds(matches, { ...filters, teamIds: [] });
+  }, [matches, filters]);
+
+  const filterQuery = useMemo(() => filtersToQueryString(filters), [filters]);
 
   // ---- Player advanced stats ----
   const playerAdvanced = useMemo(() => {
-    const aggs = aggregatePlayerAdvanced(playerStats, matches, playedMatchIds, players);
-    // Minimum 10 minutes total to qualify
-    return aggs.filter(p => p.mins >= 10);
-  }, [playerStats, matches, playedMatchIds, players]);
+    const aggs = aggregatePlayerAdvanced(playerStats, matches, validMatchIds, players);
+    // Minimum 10 minutes total to qualify, plus optional team filter
+    return aggs.filter(p =>
+      p.mins >= 10 &&
+      (filters.teamIds.length === 0 || filters.teamIds.includes(p.teamId))
+    );
+  }, [playerStats, matches, validMatchIds, players, filters.teamIds]);
 
   const shootingRanked = useMemo(() => {
     const minFga = 3;
@@ -192,7 +198,7 @@ export default function AdvancedStatsTab() {
         gap: 'var(--space-4)', marginBottom: 'var(--space-6)',
       }}>
         {SHOOTING_STATS.map(stat => (
-          <AdvancedLeaderCard key={stat.key} stat={stat} items={shootingRanked[stat.key as keyof typeof shootingRanked] || []} teams={teams} />
+          <AdvancedLeaderCard key={stat.key} stat={stat} items={shootingRanked[stat.key as keyof typeof shootingRanked] || []} teams={teams} filterQuery={filterQuery} />
         ))}
       </div>
 
@@ -203,7 +209,7 @@ export default function AdvancedStatsTab() {
         gap: 'var(--space-4)', marginBottom: 'var(--space-6)',
       }}>
         {PER48_STATS.map(stat => (
-          <AdvancedLeaderCard key={stat.key} stat={stat} items={per48Ranked[stat.key as keyof typeof per48Ranked] || []} teams={teams} />
+          <AdvancedLeaderCard key={stat.key} stat={stat} items={per48Ranked[stat.key as keyof typeof per48Ranked] || []} teams={teams} filterQuery={filterQuery} />
         ))}
       </div>
 
@@ -214,7 +220,7 @@ export default function AdvancedStatsTab() {
         gap: 'var(--space-4)', marginBottom: 'var(--space-6)',
       }}>
         {GAME_STATS.map(stat => (
-          <AdvancedLeaderCard key={stat.key} stat={stat} items={gameRanked[stat.key as keyof typeof gameRanked] || []} teams={teams} />
+          <AdvancedLeaderCard key={stat.key} stat={stat} items={gameRanked[stat.key as keyof typeof gameRanked] || []} teams={teams} filterQuery={filterQuery} />
         ))}
       </div>
 
@@ -225,7 +231,7 @@ export default function AdvancedStatsTab() {
         gap: 'var(--space-4)', marginBottom: 'var(--space-6)',
       }}>
         {REBOUND_STATS.map(stat => (
-          <AdvancedLeaderCard key={stat.key} stat={stat} items={reboundRanked[stat.key as keyof typeof reboundRanked] || []} teams={teams} />
+          <AdvancedLeaderCard key={stat.key} stat={stat} items={reboundRanked[stat.key as keyof typeof reboundRanked] || []} teams={teams} filterQuery={filterQuery} />
         ))}
       </div>
 
@@ -236,7 +242,7 @@ export default function AdvancedStatsTab() {
         gap: 'var(--space-4)', marginBottom: 'var(--space-6)',
       }}>
         {DEFENSE_STATS.map(stat => (
-          <AdvancedLeaderCard key={stat.key} stat={stat} items={defenseRanked[stat.key as keyof typeof defenseRanked] || []} teams={teams} />
+          <AdvancedLeaderCard key={stat.key} stat={stat} items={defenseRanked[stat.key as keyof typeof defenseRanked] || []} teams={teams} filterQuery={filterQuery} />
         ))}
       </div>
     </div>
@@ -271,17 +277,19 @@ function SectionHeader({ icon, title, color }: { icon: React.ReactNode; title: s
   );
 }
 
-function AdvancedLeaderCard({ stat, items, teams }: {
+function AdvancedLeaderCard({ stat, items, teams, filterQuery = '' }: {
   stat: AdvStat;
   items: { playerId: string; name: string; teamId: string; value: number }[];
   teams: Team[];
+  filterQuery?: string;
 }) {
-  const top5 = items.slice(0, 5);
-  const maxVal = Math.max(...top5.map(x => Math.abs(x.value)), 1);
+  const top10 = items.slice(0, 10);
+  const maxVal = Math.max(...top10.map(x => Math.abs(x.value)), 1);
   const decimals = stat.decimals ?? 1;
+  const detailHref = `/estadisticas/avanzadas/${stat.key}${filterQuery ? `?${filterQuery}` : ''}`;
 
   return (
-    <Link href={`/estadisticas/avanzadas/${stat.key}`} style={{ textDecoration: 'none', color: 'inherit' }}>
+    <Link href={detailHref} style={{ textDecoration: 'none', color: 'inherit' }}>
       <div className="card" style={{
         padding: 'var(--space-5)', cursor: 'pointer',
         transition: 'transform var(--transition-fast), box-shadow var(--transition-fast)',
@@ -312,8 +320,13 @@ function AdvancedLeaderCard({ stat, items, teams }: {
             {stat.description}
           </p>
         </div>
+        {top10.length === 0 ? (
+          <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-tertiary)', textAlign: 'center', padding: 'var(--space-4)' }}>
+            Sin datos para los filtros seleccionados
+          </p>
+        ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-          {top5.map((item, i) => {
+          {top10.map((item, i) => {
             const team = teams.find(t => t.id === item.teamId);
             const isFirst = i === 0;
             const barWidth = maxVal > 0 ? (Math.abs(item.value) / maxVal) * 100 : 0;
@@ -355,6 +368,7 @@ function AdvancedLeaderCard({ stat, items, teams }: {
             );
           })}
         </div>
+        )}
         <div style={{ marginTop: 'var(--space-3)', textAlign: 'center', fontSize: 'var(--text-xs)', color: 'var(--color-primary)', fontWeight: 600 }}>
           Ver tabla completa →
         </div>

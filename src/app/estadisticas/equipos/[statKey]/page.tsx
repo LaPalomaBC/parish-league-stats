@@ -2,12 +2,12 @@
 
 import { useMemo, useState, useRef, useCallback } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { ArrowLeft, BarChart3, Download, Share2, Loader2 } from 'lucide-react';
+import { useParams, useSearchParams } from 'next/navigation';
+import { ArrowLeft, BarChart3, Download, Loader2 } from 'lucide-react';
 import { safeToPng } from '@/lib/captureImage';
 import { useLeagueData } from '@/lib/DataContext';
 import TeamLogo from '@/components/TeamLogo';
-import StatsFilterBar, { emptyFilters, filterMatchIds, type StatsFilters } from '@/components/StatsFilterBar';
+import StatsFilterBar, { filterMatchIds, filtersToQueryString, parseFiltersFromSearch, type StatsFilters } from '@/components/StatsFilterBar';
 
 const STAT_CONFIG: Record<string, {
   title: string;
@@ -45,7 +45,16 @@ export default function TeamStatDetailPage() {
   const statKey = params.statKey as string;
   const config = STAT_CONFIG[statKey];
   const { teams, matches, playerStats } = useLeagueData();
-  const [filters, setFilters] = useState<StatsFilters>(emptyFilters());
+  const searchParams = useSearchParams();
+  const [filters, setFilters] = useState<StatsFilters>(() => ({
+    ...parseFiltersFromSearch(searchParams.toString()),
+    teamIds: [],
+  }));
+
+  const backQuery = useMemo(() => {
+    const q = filtersToQueryString(filters);
+    return q ? `&${q}` : '';
+  }, [filters]);
 
   const ranked = useMemo(() => {
     const validMatchIds = filterMatchIds(matches, filters);
@@ -106,15 +115,6 @@ export default function TeamStatDetailPage() {
       .sort((a, b) => config.desc ? b.value - a.value : a.value - b.value);
   }, [teams, matches, playerStats, config, filters]);
 
-  if (!config) {
-    return (
-      <div className="page-container">
-        <p>Estadística no encontrada.</p>
-        <Link href="/estadisticas?tab=equipos">← Volver</Link>
-      </div>
-    );
-  }
-
   const maxVal = Math.max(...ranked.map(r => Math.abs(r.value)), 1);
   const chartRef = useRef<HTMLDivElement>(null);
   const [busyCapture, setBusyCapture] = useState(false);
@@ -143,11 +143,20 @@ export default function TeamStatDetailPage() {
     setBusyCapture(false);
   }, [busyCapture, statKey, config]);
 
+  if (!config) {
+    return (
+      <div className="page-container">
+        <p>Estadística no encontrada.</p>
+        <Link href="/estadisticas?tab=equipos">← Volver</Link>
+      </div>
+    );
+  }
+
   return (
     <div className="page-container">
       {/* Header */}
       <div className="section animate-fade-in-up">
-        <Link href="/estadisticas?tab=equipos" style={{
+        <Link href={`/estadisticas?tab=equipos${backQuery}`} style={{
           display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)',
           fontSize: 'var(--text-sm)', color: 'var(--color-primary)', textDecoration: 'none',
           fontWeight: 600, marginBottom: 'var(--space-4)',
