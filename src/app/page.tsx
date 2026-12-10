@@ -21,7 +21,7 @@ import TeamLogo from '@/components/TeamLogo';
 import { SeasonHeroSubtitle, SeasonPageFooter } from '@/components/SeasonLabels';
 
 export default function HomePage() {
-  const { teams, matches, standings, isLoading } = useLeagueData();
+  const { teams, matches, standings, isLoading, loadError, reload } = useLeagueData();
 
   // Computed data
   const latestMatchday = useMemo(() => {
@@ -83,6 +83,43 @@ export default function HomePage() {
         </div>
         <div className="section animate-fade-in-up delay-1" style={{ textAlign: 'center', padding: 'var(--space-12)' }}>
           <p style={{ color: 'var(--color-text-tertiary)' }}>Cargando datos...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="page-container">
+        <div className="hero animate-fade-in-up">
+          <h1 className="hero-title">Parish League</h1>
+          <SeasonHeroSubtitle />
+        </div>
+        <div className="section animate-fade-in-up delay-1">
+          <div className="card" style={{ textAlign: 'center', padding: 'var(--space-12) var(--space-8)' }}>
+            <h2 style={{ fontSize: 'var(--text-xl)', marginBottom: 'var(--space-2)' }}>
+              No se pudieron cargar los datos
+            </h2>
+            <p style={{ color: 'var(--color-text-secondary)', fontSize: 'var(--text-sm)', maxWidth: 400, margin: '0 auto' }}>
+              Ha fallado la conexión con el servidor. Comprueba tu conexión e inténtalo de nuevo.
+            </p>
+            <button
+              onClick={reload}
+              style={{
+                marginTop: 'var(--space-6)',
+                padding: 'var(--space-3) var(--space-6)',
+                background: 'var(--color-primary)',
+                color: '#fff',
+                border: 'none',
+                borderRadius: 'var(--radius-lg)',
+                fontWeight: 600,
+                fontSize: 'var(--text-sm)',
+                cursor: 'pointer',
+              }}
+            >
+              Reintentar
+            </button>
+          </div>
         </div>
       </div>
     );

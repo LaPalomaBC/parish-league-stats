@@ -19,6 +19,9 @@ interface LeagueData {
   standings: StandingRow[];
   importHistory: ImportedActaRecord[];
   isLoading: boolean;
+  /** True when data could not be loaded from the API (avoid showing a fake empty season) */
+  loadError: boolean;
+  reload: () => void;
   // Season support
   seasons: Season[];
   currentSeason: Season | null;
@@ -42,6 +45,8 @@ const LeagueDataContext = createContext<LeagueData>({
   standings: defaultStandings,
   importHistory: [],
   isLoading: true,
+  loadError: false,
+  reload: () => {},
   seasons: [],
   currentSeason: null,
   isArchive: false,
@@ -88,15 +93,19 @@ async function loadFromDisk(seasonId?: string): Promise<{
   standings: StandingRow[];
   importHistory: ImportedActaRecord[];
 } | null> {
-  try {
-    const url = seasonId ? `/api/data?season=${seasonId}` : '/api/data';
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    return await res.json();
-  } catch (err) {
-    console.error('[DataContext] Error loading from disk:', err);
-    return null;
+  const url = seasonId ? `/api/data?season=${seasonId}` : '/api/data';
+  const MAX_ATTEMPTS = 3;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (res.ok) return await res.json();
+      console.error(`[DataContext] /api/data responded ${res.status} (attempt ${attempt})`);
+    } catch (err) {
+      console.error(`[DataContext] Error loading data (attempt ${attempt}):`, err);
+    }
+    if (attempt < MAX_ATTEMPTS) await new Promise(r => setTimeout(r, 600 * attempt));
   }
+  return null;
 }
 
 /**
@@ -183,6 +192,7 @@ export function LeagueDataProvider({ children }: { children: ReactNode }) {
   const [standings, setStandings] = useState<StandingRow[]>(defaultStandings);
   const [importHistory, setImportHistory] = useState<ImportedActaRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [seasons, setSeasons] = useState<Season[]>([]);
   const [currentSeason, setCurrentSeason] = useState<Season | null>(null);
   const initialized = useRef(false);
@@ -192,6 +202,7 @@ export function LeagueDataProvider({ children }: { children: ReactNode }) {
   // Load data for a specific season
   const loadSeasonData = useCallback(async (seasonId?: string) => {
     setIsLoading(true);
+    setLoadError(false);
     const data = await loadFromDisk(seasonId);
     if (data) {
       setPlayers(data.players);
@@ -200,9 +211,17 @@ export function LeagueDataProvider({ children }: { children: ReactNode }) {
       setPlayerStats(data.playerStats);
       setStandings(data.standings);
       setImportHistory(data.importHistory);
+    } else {
+      setLoadError(true);
     }
     setIsLoading(false);
   }, []);
+
+  // Retry loading the currently selected season
+  const reload = useCallback(() => {
+    const seasonId = currentSeason && !currentSeason.isActive ? currentSeason.id : undefined;
+    loadSeasonData(seasonId);
+  }, [currentSeason, loadSeasonData]);
 
   // Switch season
   const setCurrentSeasonId = useCallback(async (seasonId: string) => {
@@ -246,6 +265,8 @@ export function LeagueDataProvider({ children }: { children: ReactNode }) {
         setPlayerStats(data.playerStats);
         setStandings(data.standings);
         setImportHistory(data.importHistory);
+      } else {
+        setLoadError(true);
       }
       setIsLoading(false);
     }
@@ -309,7 +330,7 @@ export function LeagueDataProvider({ children }: { children: ReactNode }) {
   return (
     <LeagueDataContext.Provider value={{
       players, teams, matches, playerStats, standings, importHistory,
-      isLoading,
+      isLoading, loadError, reload,
       seasons, currentSeason, isArchive, setCurrentSeasonId,
       updatePlayers, updateTeams, updateMatches, updatePlayerStats,
       updateStandings, addImportRecord, removeImportRecord,
