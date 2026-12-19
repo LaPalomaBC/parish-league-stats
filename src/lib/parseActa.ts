@@ -20,6 +20,7 @@ export function parseActaExcel(buffer: ArrayBuffer): ParsedActa {
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   const rows: (string | number | null)[][] = XLSX.utils.sheet_to_json(sheet, {
     header: 1,
+    raw: false,
     defval: null,
     blankrows: true,
   });
